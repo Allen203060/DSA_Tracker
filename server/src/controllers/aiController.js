@@ -2,7 +2,7 @@ import { ChatOpenRouter } from "@langchain/openrouter";
 import { z } from "zod";
 import { cleanMarkdownNotes } from "../utils/cleanMarkdown.js";
 
-const DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning:free";
+const DEFAULT_MODEL = "baidu/ernie-5.5-flash-preview:free";
 
 export const classifyPattern = async (req, res) => {
   const { title, url, notes, code, codeLanguage } = req.body;
@@ -11,9 +11,9 @@ export const classifyPattern = async (req, res) => {
     const patternSchema = z.object({
       topic: z.string().describe("The primary Core Data Structure or Topic category (e.g. 'Stack', 'Queue', 'Array & Two Pointers', 'Tree & Graph', 'Dynamic Programming', 'Heap / Priority Queue', 'String', 'Linked List'). Keep Stacks and Queues strictly distinct!"),
       subtopic: z.string().describe("The specific subtopic / pattern technique (e.g. 'Monotonic Stack', 'Index / Width Calculation', 'Topological Sort', 'Dijkstra', 'Monotonic Queue', 'Sliding Window', 'Parentheses Matching')."),
-      difficulty: z.enum(['Easy', 'Medium', 'Hard']).describe("The estimated LeetCode problem difficulty level based on problem complexity and notes."),
-      patterns: z.array(z.string()).describe("A list of algorithmic patterns (e.g., 'Monotonic Stack', 'Sliding Window', 'Topological Sort') identified from the notes or code."),
-      enhancedNotes: z.string().describe("Clean, highly readable, deeply pedagogical revision notes in rich Markdown with headers (###), bold text, bullet points (-), and inline code backticks."),
+      difficulty: z.enum(['Easy', 'Medium', 'Hard']).default('Medium').describe("The estimated LeetCode problem difficulty level based on problem complexity and notes."),
+      patterns: z.array(z.string()).default([]).describe("A list of algorithmic patterns (e.g., 'Monotonic Stack', 'Sliding Window', 'Topological Sort') identified from the notes or code."),
+      enhancedNotes: z.string().default('').describe("Clean, highly readable, deeply pedagogical revision notes in rich Markdown with headers (###), bold text, bullet points (-), and inline code backticks."),
     });
 
     const modelName = process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
@@ -138,17 +138,17 @@ export const gradeCode = async (req, res) => {
     const codeGradingSchema = z.object({
       score: z.number().min(0).max(100).describe("Overall score percentage (0 to 100) based on correctness, edge cases, and test case evaluation."),
       passed: z.boolean().describe("True if code correctly implements the solution and satisfies test cases without critical bugs."),
-      timeComplexity: z.string().describe("Estimated Time Complexity in Big-O notation (e.g. O(N), O(N log N))."),
-      spaceComplexity: z.string().describe("Estimated Auxiliary Space Complexity in Big-O notation (e.g. O(1), O(N))."),
-      summary: z.string().describe("Concise 1-2 sentence executive evaluation summary of the student code."),
+      timeComplexity: z.string().default('Unknown').describe("Estimated Time Complexity in Big-O notation (e.g. O(N), O(N log N))."),
+      spaceComplexity: z.string().default('Unknown').describe("Estimated Auxiliary Space Complexity in Big-O notation (e.g. O(1), O(N))."),
+      summary: z.string().default('').describe("Concise 1-2 sentence executive evaluation summary of the student code."),
       testResults: z.array(z.object({
         input: z.string().describe("The input test case."),
         expectedOutput: z.string().describe("The expected output."),
         actualOutput: z.string().describe("The simulated output produced by running the student code."),
         passed: z.boolean().describe("Whether this test case passed."),
-        explanation: z.string().describe("Execution detail or error hint if failed.")
-      })).describe("Detailed evaluation breakdown for each test case."),
-      feedback: z.string().describe("Formatted code review breakdown detailing key strengths, potential bugs, edge cases, and optimization tips.")
+        explanation: z.string().default('').describe("Execution detail or error hint if failed.")
+      })).default([]).describe("Detailed evaluation breakdown for each test case."),
+      feedback: z.string().default('').describe("Formatted code review breakdown detailing key strengths, potential bugs, edge cases, and optimization tips.")
     });
 
     const modelName = process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
@@ -243,16 +243,16 @@ export const summarizeApproachFromCode = async (req, res) => {
   try {
     const summarySchema = z.object({
       intuition: z.string().describe("A deep, crystal-clear explanation of the core algorithmic intuition and invariant: why this specific approach works, explicitly naming the student's exact variables (e.g. 'st', 'dist', 'adj', 'vis')."),
-      keySteps: z.array(z.string()).describe("3-4 clear, granular step-by-step points explaining the execution flow and mechanics from the student's code."),
-      edgeCases: z.array(z.string()).describe("2-3 concrete edge cases with specific inputs (e.g. disconnected nodes, empty graph, single node) handled or needed."),
-      complexity: z.string().describe("Precise Time and Space complexity with brief derivation (e.g. 'O(V + E) Time (DFS topological sort + linear edge relaxations), O(V + E) Space (adjacency list and stack)').")
+      keySteps: z.array(z.string()).default([]).describe("3-4 clear, granular step-by-step points explaining the execution flow and mechanics from the student's code."),
+      edgeCases: z.array(z.string()).default([]).describe("2-3 concrete edge cases with specific inputs (e.g. disconnected nodes, empty graph, single node) handled or needed."),
+      complexity: z.string().default('Not provided').describe("Precise Time and Space complexity with brief derivation (e.g. 'O(V + E) Time (DFS topological sort + linear edge relaxations), O(V + E) Space (adjacency list and stack)').")
     });
 
     const modelName = process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
     const llm = new ChatOpenRouter({
       model: modelName,
       temperature: 0,
-      maxTokens: 1200,
+      maxTokens: 2000,
     }).withStructuredOutput(summarySchema);
 
     const prompt = `
@@ -299,11 +299,11 @@ export const critiqueApproach = async (req, res) => {
       score: z.number().min(0).max(5).describe("A conceptual recall score from 0 to 5 based on algorithmic correctness, invariant preservation, and edge cases. 5 = Flawless intuition & optimal pattern, 4 = Solid grasp with minor omission, 3 = Core idea intact but missing critical invariant/edge case, 2 = Flawed logic or suboptimal approach, 1 = Minimal recollection, 0 = Blank or completely wrong."),
       verdict: z.enum(['Mastered', 'Solid Understanding', 'Partial Recall', 'Flawed Logic', 'Complete Blackout']).describe("Concise verdict category summarizing recall quality."),
       critique: z.string().describe("A 2-3 sentence constructive, friendly critique of the student's algorithmic reasoning."),
-      strengths: z.array(z.string()).describe("2-3 specific algorithmic points the student correctly identified (e.g. correct state definition, optimal data structure choice)."),
-      gaps: z.array(z.string()).describe("1-2 key conceptual gaps, missed edge cases, or incorrect invariant assumptions."),
-      suggestions: z.array(z.string()).describe("1-2 actionable tips or improvements before writing code."),
-      keyInvariant: z.string().describe("The foundational algorithmic invariant or core truth needed for this problem (e.g., 'BFS guarantees shortest path length before backtracking reconstructs paths')."),
-      readyForCode: z.boolean().describe("True if the approach is sound enough to proceed with code implementation.")
+      strengths: z.array(z.string()).default([]).describe("2-3 specific algorithmic points the student correctly identified (e.g. correct state definition, optimal data structure choice)."),
+      gaps: z.array(z.string()).default([]).describe("1-2 key conceptual gaps, missed edge cases, or incorrect invariant assumptions."),
+      suggestions: z.array(z.string()).default([]).describe("1-2 actionable tips or improvements before writing code."),
+      keyInvariant: z.string().default('').describe("The foundational algorithmic invariant or core truth needed for this problem (e.g., 'BFS guarantees shortest path length before backtracking reconstructs paths')."),
+      readyForCode: z.boolean().default(true).describe("True if the approach is sound enough to proceed with code implementation.")
     });
 
     const modelName = process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
