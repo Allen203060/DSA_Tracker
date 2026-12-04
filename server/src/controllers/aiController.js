@@ -2,7 +2,7 @@ import { ChatOpenRouter } from "@langchain/openrouter";
 import { z } from "zod";
 import { cleanMarkdownNotes } from "../utils/cleanMarkdown.js";
 
-const DEFAULT_MODEL = "meta-llama/llama-3.3-70b-instruct";
+const DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning:free";
 
 export const classifyPattern = async (req, res) => {
   const { title, url, notes, code, codeLanguage } = req.body;
