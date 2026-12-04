@@ -3,6 +3,45 @@ import { z } from "zod";
 import { cleanMarkdownNotes } from "../utils/cleanMarkdown.js";
 
 const DEFAULT_MODEL = "baidu/ernie-5.5-flash-preview:free";
+const DEFAULT_FALLBACK_MODELS = [
+  "google/gemma-4-31b-it:free",
+  "google/gemma-4-26b-a4b-it:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "nvidia/nemotron-3.5-lightning:free",
+];
+
+/**
+ * Invokes OpenRouter structured output with automatic fallback across free models
+ * when an upstream provider hits rate limits (429), credit limits (402), or parse errors.
+ */
+const invokeStructuredWithFallback = async (schema, prompt, maxTokens) => {
+  const primary = process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
+  const envFallbacks = process.env.OPENROUTER_FALLBACK_MODELS
+    ? process.env.OPENROUTER_FALLBACK_MODELS.split(',').map((m) => m.trim()).filter(Boolean)
+    : DEFAULT_FALLBACK_MODELS;
+
+  const models = [...new Set([primary, ...envFallbacks])];
+  let lastError;
+
+  for (const modelName of models) {
+    try {
+      const llm = new ChatOpenRouter({
+        model: modelName,
+        temperature: 0,
+        maxTokens,
+      }).withStructuredOutput(schema);
+      return await llm.invoke([{ role: "user", content: prompt }]);
+    } catch (err) {
+      lastError = err;
+      const status = err?.statusCode || err?.code;
+      const isAuthError = status === 401 || status === 403;
+      if (isAuthError) throw err;
+      console.warn(`[AI Fallback] ${modelName} failed (${status || 'error'}): ${err.message}`);
+    }
+  }
+
+  throw lastError;
+};
 
 /** Coerces double-encoded JSON array strings or bulleted text from LLMs into a string array. */
 const coerceStringArray = (val) => {
@@ -38,13 +77,6 @@ export const classifyPattern = async (req, res) => {
       patterns: stringArraySchema().describe("A list of algorithmic patterns (e.g., 'Monotonic Stack', 'Sliding Window', 'Topological Sort') identified from the notes or code."),
       enhancedNotes: z.string().default('').describe("Clean, highly readable, deeply pedagogical revision notes in rich Markdown with headers (###), bold text, bullet points (-), and inline code backticks."),
     });
-
-    const modelName = process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
-    const llm = new ChatOpenRouter({
-      model: modelName, 
-      temperature: 0,
-      maxTokens: 2200, 
-    }).withStructuredOutput(patternSchema);
 
     const prompt = `
       You are an expert algorithms instructor and senior code reviewer conducting an in-depth pedagogical review.
@@ -91,7 +123,7 @@ export const classifyPattern = async (req, res) => {
         - **Space Complexity:** O(...) - Detailed derivation (e.g. O(V + E) auxiliary space for adjacency list \`adj\`, visited array \`vis\`, topological stack \`st\`, and recursion call stack).
     `;
 
-    const response = await llm.invoke([{ role: "user", content: prompt }]);
+    const response = await invokeStructuredWithFallback(patternSchema, prompt, 2200);
     if (response && response.enhancedNotes) {
       response.enhancedNotes = cleanMarkdownNotes(response.enhancedNotes);
     }
@@ -110,13 +142,6 @@ export const gradeRecall = async (req, res) => {
       score: z.number().min(0).max(5).describe("A score from 0 to 5 representing recall accuracy."),
       feedback: z.string().describe("1-2 sentences of constructive feedback pointing out what they missed or praising their accuracy."),
     });
-
-    const modelName = process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
-    const llm = new ChatOpenRouter({
-      model: modelName, 
-      temperature: 0,
-      maxTokens: 1000,
-    }).withStructuredOutput(gradingSchema);
 
     const prompt = `
       You are a super chill, friendly, and encouraging AI study buddy helping your friend practice Data Structures and Algorithms. 
@@ -143,7 +168,7 @@ export const gradeRecall = async (req, res) => {
       Return the integer score and 1-2 sentences of friendly, hype-up feedback! Use casual language, use emojis, and be their biggest cheerleader (but don't lie if they got a 0).
     `;
 
-    const response = await llm.invoke([{ role: "user", content: prompt }]);
+    const response = await invokeStructuredWithFallback(gradingSchema, prompt, 1000);
     if (response && response.feedback) {
       response.feedback = cleanMarkdownNotes(response.feedback);
     }
@@ -174,13 +199,6 @@ export const gradeCode = async (req, res) => {
       feedback: z.string().default('').describe("Formatted code review breakdown detailing key strengths, potential bugs, edge cases, and optimization tips.")
     });
 
-    const modelName = process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
-    const llm = new ChatOpenRouter({
-      model: modelName,
-      temperature: 0,
-      maxTokens: 2000,
-    }).withStructuredOutput(codeGradingSchema);
-
     const formattedTestCases = Array.isArray(testCases) && testCases.length > 0
       ? testCases.map((tc, idx) => `Test Case ${idx + 1}:\n  Input: ${tc.input || 'Default'}\n  Expected Output: ${tc.expectedOutput || 'Default'}`).join('\n\n')
       : "No custom test cases provided. Generate 2 standard test cases relevant to this problem.";
@@ -209,7 +227,7 @@ export const gradeCode = async (req, res) => {
       5. Provide an overall score (0 to 100), pass/fail flag, and clear structured feedback.
     `;
 
-    const response = await llm.invoke([{ role: "user", content: prompt }]);
+    const response = await invokeStructuredWithFallback(codeGradingSchema, prompt, 2000);
     res.json(response);
   } catch (error) {
     console.error("gradeCode Error:", error);
@@ -224,13 +242,6 @@ export const generateBoilerplate = async (req, res) => {
     const boilerplateSchema = z.object({
       boilerplate: z.string().describe("The exact starting boilerplate code for the given language. Should look exactly like a LeetCode starting template.")
     });
-
-    const modelName = process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
-    const llm = new ChatOpenRouter({
-      model: modelName,
-      temperature: 0,
-      maxTokens: 1000,
-    }).withStructuredOutput(boilerplateSchema);
 
     const prompt = `
       You are an expert DSA platform engineer. 
@@ -248,7 +259,7 @@ export const generateBoilerplate = async (req, res) => {
       - Do NOT include any solution logic, just the empty method / class signature ready for the user to write their code.
     `;
 
-    const response = await llm.invoke([{ role: "user", content: prompt }]);
+    const response = await invokeStructuredWithFallback(boilerplateSchema, prompt, 1000);
     res.json(response);
   } catch (error) {
     console.error("generateBoilerplate Error:", error);
@@ -270,13 +281,6 @@ export const summarizeApproachFromCode = async (req, res) => {
       edgeCases: stringArraySchema().describe("2-3 concrete edge cases with specific inputs (e.g. disconnected nodes, empty graph, single node) handled or needed."),
       complexity: z.string().default('Not provided').describe("Precise Time and Space complexity with brief derivation (e.g. 'O(V + E) Time (DFS topological sort + linear edge relaxations), O(V + E) Space (adjacency list and stack)').")
     });
-
-    const modelName = process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
-    const llm = new ChatOpenRouter({
-      model: modelName,
-      temperature: 0,
-      maxTokens: 2000,
-    }).withStructuredOutput(summarySchema);
 
     const prompt = `
       You are an expert algorithms instructor and senior code reviewer.
@@ -302,7 +306,7 @@ export const summarizeApproachFromCode = async (req, res) => {
       4. complexity: Explicit Big-O Time & Space complexity with mathematical justification.
     `;
 
-    const response = await llm.invoke([{ role: "user", content: prompt }]);
+    const response = await invokeStructuredWithFallback(summarySchema, prompt, 2000);
     res.json(response);
   } catch (error) {
     console.error("summarizeApproachFromCode Error:", error);
@@ -328,13 +332,6 @@ export const critiqueApproach = async (req, res) => {
       keyInvariant: z.string().default('').describe("The foundational algorithmic invariant or core truth needed for this problem (e.g., 'BFS guarantees shortest path length before backtracking reconstructs paths')."),
       readyForCode: z.boolean().default(true).describe("True if the approach is sound enough to proceed with code implementation.")
     });
-
-    const modelName = process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
-    const llm = new ChatOpenRouter({
-      model: modelName,
-      temperature: 0,
-      maxTokens: 1500,
-    }).withStructuredOutput(approachCritiqueSchema);
 
     const prompt = `
       You are an expert algorithms instructor and friendly DSA mentor.
@@ -370,7 +367,7 @@ export const critiqueApproach = async (req, res) => {
       6. Provide 1-2 actionable suggestions to polish their logic.
     `;
 
-    const response = await llm.invoke([{ role: "user", content: prompt }]);
+    const response = await invokeStructuredWithFallback(approachCritiqueSchema, prompt, 1500);
     if (response) {
       if (response.critique) response.critique = cleanMarkdownNotes(response.critique);
       if (response.keyInvariant) response.keyInvariant = cleanMarkdownNotes(response.keyInvariant);
