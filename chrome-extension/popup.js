@@ -738,7 +738,11 @@ async function initPopup() {
           throw new Error(errMsg);
         }
 
-        const data = await response.json();
+        const rawText = await response.text();
+        if (!rawText || !rawText.trim()) {
+          throw new Error('Server returned an empty response. Please retry.');
+        }
+        const data = JSON.parse(rawText);
         let formatted = data.intuition || '';
         if (Array.isArray(data.keySteps) && data.keySteps.length > 0) {
           formatted += '\n\n**Key Steps:**\n' + data.keySteps.map((s, i) => `${i + 1}. ${s}`).join('\n');

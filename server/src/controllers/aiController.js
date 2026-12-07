@@ -30,7 +30,11 @@ const invokeStructuredWithFallback = async (schema, prompt, maxTokens) => {
         temperature: 0,
         maxTokens,
       }).withStructuredOutput(schema);
-      return await llm.invoke([{ role: "user", content: prompt }]);
+      const result = await llm.invoke([{ role: "user", content: prompt }]);
+      if (!result || typeof result !== 'object') {
+        throw new Error(`Empty structured output returned by ${modelName}`);
+      }
+      return result;
     } catch (err) {
       lastError = err;
       const status = err?.statusCode || err?.code;
