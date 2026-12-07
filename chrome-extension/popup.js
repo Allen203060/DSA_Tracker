@@ -75,12 +75,33 @@ async function initPopup() {
     });
   }
 
+  function normalizeProblemKey(rawUrl) {
+    if (!rawUrl) return '';
+    try {
+      const u = new URL(rawUrl);
+      const cleanPath = u.pathname
+        .replace(/\/(description|submissions|solutions|editorial|hints|discuss)(\/.*)?$/i, '')
+        .replace(/\/+$/, '');
+      return `${u.origin}${cleanPath}`.toLowerCase();
+    } catch {
+      return rawUrl.split('?')[0].replace(/\/+$/, '').toLowerCase();
+    }
+  }
+
+  let userEditedTitle = false;
+
   // Load saved token & draft
   const config = await chrome.storage.local.get(['revalgo_token', 'draft_question']);
   let token = config.revalgo_token || '';
 
-  // Restore unsaved draft if user previously closed popup
-  if (config.draft_question) {
+  const [initialTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const activeKey = normalizeProblemKey(initialTab?.url);
+  const draftKey = normalizeProblemKey(config.draft_question?.url);
+  const isProblemTab = /\/problems?\//i.test(initialTab?.url || '');
+  const isSameProblemDraft = config.draft_question && (!isProblemTab || (draftKey && draftKey === activeKey));
+
+  // Restore unsaved draft ONLY if it belongs to the same problem (or user isn't on a problem tab)
+  if (isSameProblemDraft) {
     const draft = config.draft_question;
     if (draft.notes && notesInput) notesInput.value = draft.notes;
     if (draft.code && codeTextarea) {
@@ -89,6 +110,8 @@ async function initPopup() {
     }
     if (draft.title && titleInput) titleInput.value = draft.title;
     if (draft.url && urlInput) urlInput.value = draft.url;
+  } else if (config.draft_question) {
+    chrome.storage.local.remove('draft_question');
   }
 
   if (tokenInput) tokenInput.value = token;
@@ -179,7 +202,10 @@ async function initPopup() {
     });
   }
 
-  if (titleInput) titleInput.addEventListener('input', persistDraft);
+  if (titleInput) titleInput.addEventListener('input', () => {
+    userEditedTitle = true;
+    persistDraft();
+  });
   if (notesInput) notesInput.addEventListener('input', persistDraft);
 
   if (codeTextarea) {
@@ -205,7 +231,7 @@ async function initPopup() {
 
   function applyScrapedData(res) {
     if (!res) return;
-    if (res.title && titleInput && (!titleInput.value || titleInput.value === 'GeeksforGeeks Problem')) {
+    if (res.title && titleInput && !userEditedTitle) {
       titleInput.value = res.title;
     }
     if (res.url && urlInput) {
